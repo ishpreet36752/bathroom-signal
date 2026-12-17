@@ -25,11 +25,9 @@ import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-import java.text.DateFormat;
-import java.util.ArrayDeque;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public final class MonitorService extends Service {
     static final String STOP = "app.bathroomsignal.STOP";
@@ -43,12 +41,13 @@ public final class MonitorService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, Location> locations = new HashMap<>();
     private final LocationListener listen = location -> locations.put(location.getProvider(), location);
-    private final ArrayDeque<String> history = new ArrayDeque<>();
     private LocationManager locationManager;
     private WifiManager wifiManager;
     private PowerManager.WakeLock wakeLock;
     private MediaPlayer player;
     private Context app;
+    private TrialLog trialLog;
+    private String sessionId;
     private Capture capture;
     private Detector detector = new Detector();
     private Detector.Anchor inside;
@@ -61,6 +60,7 @@ public final class MonitorService extends Service {
 
     private static final class Capture {
         final boolean bathroom;
+        final String id = UUID.randomUUID().toString();
         final long start = SystemClock.elapsedRealtime();
         String accessPoint;
         int low = Integer.MAX_VALUE;
@@ -102,6 +102,9 @@ public final class MonitorService extends Service {
             wakeLock = getSystemService(PowerManager.class).newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK, "BathroomSignal:Reading");
             wakeLock.acquire();
+            trialLog = TrialLog.get(app);
+            sessionId = UUID.randomUUID().toString();
+            log(TrialLog.Kind.MONITOR_STARTED, null, null, null, null, null, null, null);
             active = this;
             handler.post(tick);
         } catch (RuntimeException error) {
@@ -113,21 +116,22 @@ public final class MonitorService extends Service {
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            latest = new Detector.Reading(readWifi(), readLocation());
+            long now = SystemClock.elapsedRealtime();
+            Detector.Fix gps = freshFix(locations.get(LocationManager.GPS_PROVIDER), now);
+            latest = new Detector.Reading(readWifi(), readLocation(now));
             if (capture != null) {
+                log(TrialLog.Kind.CALIBRATION_SAMPLE, capture.id, captureZone(), null, null, latest, gps, null);
                 recordCapture();
             } else {
                 Detector.Result result = Detector.classify(latest, inside, outside);
                 source = result.source();
                 Detector.Zone next = detector.observe(result.zone());
+                TrialLog.Kind event = next == zone ? TrialLog.Kind.MONITOR_SAMPLE : TrialLog.Kind.DETECTION;
                 if (next != zone) {
                     zone = next;
-                    history.addFirst(DateFormat.getTimeInstance(DateFormat.MEDIUM).format(new Date())
-                            + "  ·  " + (zone == Detector.Zone.INSIDE ? "Inside" : "Outside")
-                            + "  ·  " + source);
-                    while (history.size() > 6) history.removeLast();
                     updateAlarm();
                 }
+                log(event, null, zone, result.zone(), source, latest, gps, null);
             }
             handler.postDelayed(this, POLL_MILLIS);
         }
@@ -145,16 +149,32 @@ public final class MonitorService extends Service {
         }
     }
 
-    private Detector.Fix readLocation() {
-        long now = SystemClock.elapsedRealtime();
-        Location best = null;
+    private Detector.Fix readLocation(long now) {
+        Detector.Fix best = null;
         for (Location location : locations.values()) {
-            long timestamp = location.getElapsedRealtimeNanos() / 1_000_000;
-            if (now - timestamp > 12_000 || !location.hasAccuracy() || location.getAccuracy() <= 0) continue;
-            if (best == null || location.getAccuracy() < best.getAccuracy()) best = location;
+            Detector.Fix fix = freshFix(location, now);
+            if (fix == null || (capture != null && fix.timestampMillis() < capture.start)) continue;
+            if (best == null || fix.accuracy() < best.accuracy()) best = fix;
         }
-        return best == null ? null : new Detector.Fix(best.getLatitude(), best.getLongitude(),
-                best.getAccuracy(), best.getElapsedRealtimeNanos() / 1_000_000);
+        return best;
+    }
+
+    private static Detector.Fix freshFix(Location location, long now) {
+        if (location == null || !location.hasAccuracy() || location.getAccuracy() <= 0) return null;
+        long timestamp = location.getElapsedRealtimeNanos() / 1_000_000;
+        if (now - timestamp > 12_000) return null;
+        return new Detector.Fix(location.getLatitude(), location.getLongitude(),
+                location.getAccuracy(), timestamp, location.getProvider());
+    }
+
+    private Detector.Zone captureZone() {
+        return capture.bathroom ? Detector.Zone.INSIDE : Detector.Zone.OUTSIDE;
+    }
+
+    private void log(TrialLog.Kind kind, String captureId, Detector.Zone confirmed, Detector.Zone observed,
+                     String detail, Detector.Reading reading, Detector.Fix gps, Detector.Anchor anchor) {
+        trialLog.append(new TrialLog.Entry(kind, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+                sessionId, captureId, confirmed, observed, detail, reading, gps, anchor));
     }
 
     void startCapture(boolean bathroom) {
@@ -173,6 +193,7 @@ public final class MonitorService extends Service {
         Detector.Wifi wifi = latest.wifi();
         if (wifi != null && !capture.accessPoint.equals(wifi.accessPoint())) {
             message = "The phone switched Wi-Fi radios. Sample this spot again.";
+            log(TrialLog.Kind.CALIBRATION_FAILED, capture.id, captureZone(), null, message, null, null, null);
             capture = null;
             return;
         }
@@ -191,27 +212,28 @@ public final class MonitorService extends Service {
             Detector.Anchor anchor = new Detector.Anchor(capture.accessPoint, capture.low,
                     capture.high, capture.bestFix);
             persist(app, capture.bathroom, anchor);
+            log(TrialLog.Kind.CALIBRATION_SAVED, capture.id, captureZone(), null, null, null, null, anchor);
             if (capture.bathroom) inside = anchor;
             else outside = anchor;
             zone = Detector.Zone.UNKNOWN;
             detector = new Detector();
-            history.clear();
             message = capture.bathroom ? "Bathroom sample saved." : "Hallway sample saved.";
             getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
         } else {
             message = "Too few Wi-Fi readings. Check the connection and sample again.";
+            log(TrialLog.Kind.CALIBRATION_FAILED, capture.id, captureZone(), null, message, null, null, null);
         }
         capture = null;
     }
 
     record View(Detector.Reading reading, Detector.Anchor inside, Detector.Anchor outside,
-                Detector.Zone zone, String source, String message, String history,
+                Detector.Zone zone, String source, String message,
                 int captureSeconds, boolean alarmEnabled, boolean alarming) {}
 
     View view() {
         int seconds = capture == null ? -1 : (int) Math.max(0,
                 (CAPTURE_MILLIS - (SystemClock.elapsedRealtime() - capture.start) + 999) / 1_000);
-        return new View(latest, inside, outside, zone, source, message, String.join("\n", history),
+        return new View(latest, inside, outside, zone, source, message,
                 seconds, alarmEnabled, player != null);
     }
 
@@ -230,7 +252,6 @@ public final class MonitorService extends Service {
         outside = null;
         zone = Detector.Zone.UNKNOWN;
         detector = new Detector();
-        history.clear();
         message = "Calibration cleared.";
         updateAlarm();
     }
@@ -281,6 +302,13 @@ public final class MonitorService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(tick);
+        if (sessionId != null) {
+            if (capture != null) {
+                log(TrialLog.Kind.CALIBRATION_FAILED, capture.id, captureZone(), null,
+                        "Monitoring stopped before calibration finished", null, null, null);
+            }
+            log(TrialLog.Kind.MONITOR_STOPPED, null, zone, null, null, null, null, null);
+        }
         releaseAlarm();
         if (locationManager != null) locationManager.removeUpdates(listen);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -297,7 +325,7 @@ public final class MonitorService extends Service {
         JSONArray value = new JSONArray().put(anchor.accessPoint()).put(anchor.low()).put(anchor.high());
         if (anchor.fix() != null) {
             Detector.Fix fix = anchor.fix();
-            try { value.put(fix.latitude()).put(fix.longitude()).put(fix.accuracy()); }
+            try { value.put(fix.latitude()).put(fix.longitude()).put(fix.accuracy()).put(fix.provider()); }
             catch (JSONException invalidFix) { value = new JSONArray().put(anchor.accessPoint())
                     .put(anchor.low()).put(anchor.high()); }
         }
@@ -309,8 +337,9 @@ public final class MonitorService extends Service {
         if (saved == null) return null;
         try {
             JSONArray values = new JSONArray(saved);
-            Detector.Fix fix = values.length() == 6 ? new Detector.Fix(values.getDouble(3),
-                    values.getDouble(4), (float) values.getDouble(5), 0) : null;
+            Detector.Fix fix = values.length() >= 6 ? new Detector.Fix(values.getDouble(3),
+                    values.getDouble(4), (float) values.getDouble(5), 0,
+                    values.isNull(6) ? null : values.getString(6)) : null;
             return new Detector.Anchor(values.getString(0), values.getInt(1), values.getInt(2), fix);
         } catch (JSONException invalidSavedData) {
             return null;

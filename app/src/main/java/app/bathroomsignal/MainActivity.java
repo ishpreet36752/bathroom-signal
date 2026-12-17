@@ -3,6 +3,7 @@ package app.bathroomsignal;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -26,6 +27,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.time.LocalDate;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
@@ -36,14 +38,18 @@ public final class MainActivity extends Activity {
     private static final int LIGHT = 0xffe3ebdf;
     private static final int RED = 0xffa43128;
     private static final int PERMISSIONS = 5;
+    private static final int SAVE_CSV = 6;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView mode, state, signal, source, outside, inside, message, eventLog;
-    private Button start, hallwayButton, bathroomButton, alarmButton, reset;
-    private LinearLayout hero;
+    private TextView mode, state, signal, source, outside, inside, message, eventLog, calibrationLog, logStatus;
+    private Button start, hallwayButton, bathroomButton, alarmButton, reset, export, clearLog;
+    private LinearLayout hero, savedData;
+    private TrialLog trialLog;
+    private boolean exporting;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_ALARM);
+        trialLog = TrialLog.get(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(PAPER);
         scroll.setFillViewport(true);
@@ -84,6 +90,9 @@ public final class MainActivity extends Activity {
             else stopService(new Intent(this, MonitorService.class));
         });
         add(content, start, 12);
+        Button savedDataButton = button("Saved data & export", false);
+        savedDataButton.setOnClickListener(view -> scroll.smoothScrollTo(0, savedData.getTop()));
+        add(content, savedDataButton, 8);
 
         add(content, label("Calibrate the doorway", 24, INK, true), 27);
         add(content, label("Keep the phone in its usual position. Stay on one side while each 18-second sample runs.", 15, MUTED, false), 7);
@@ -112,9 +121,25 @@ public final class MainActivity extends Activity {
         alarmButton = button("Enable loud alarm", false);
         alarmButton.setOnClickListener(view -> toggleAlarm());
         add(content, alarmButton, 12);
-        add(content, label("Recent detections", 22, INK, true), 27);
+        savedData = column(0);
+        add(content, savedData, 27);
+        add(savedData, label("Saved data", 24, INK, true), 0);
+        export = button("Export CSV", true);
+        export.setOnClickListener(view -> chooseCsvFile());
+        add(savedData, export, 10);
+        add(savedData, label("Includes Wi-Fi readings and precise coordinates when available. You choose where to save it and who to share it with.",
+                14, MUTED, false), 8);
+        logStatus = label("", 14, RED, false);
+        add(savedData, logStatus, 8);
+        add(savedData, label("Recent detections", 20, INK, true), 18);
         eventLog = label("", 15, MUTED, false);
-        add(content, eventLog, 8);
+        add(savedData, eventLog, 8);
+        add(savedData, label("Recent calibrations", 20, INK, true), 18);
+        calibrationLog = label("", 15, MUTED, false);
+        add(savedData, calibrationLog, 8);
+        clearLog = button("Clear recorded history", false);
+        clearLog.setOnClickListener(view -> confirmClearLog());
+        add(savedData, clearLog, 16);
         reset = button("Clear saved calibration", false);
         reset.setOnClickListener(view -> new AlertDialog.Builder(this)
                 .setTitle("Clear both samples?")
@@ -124,7 +149,6 @@ public final class MainActivity extends Activity {
                     if (MonitorService.active != null) MonitorService.active.clearCalibration();
                 }).show());
         add(content, reset, 22);
-        add(content, label("Calibration stays on this phone.", 14, MUTED, false), 14);
         render();
     }
 
@@ -209,6 +233,53 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private void chooseCsvFile() {
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv")
+                .putExtra(Intent.EXTRA_TITLE, "bathroom-signal-" + LocalDate.now() + ".csv"), SAVE_CSV);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SAVE_CSV || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        exporting = true;
+        render();
+        trialLog.export(uri, success -> runOnUiThread(() -> {
+            exporting = false;
+            if (isFinishing() || isDestroyed()) return;
+            render();
+            if (success) {
+                new AlertDialog.Builder(this).setTitle("CSV saved")
+                        .setNegativeButton("Done", null)
+                        .setPositiveButton("Share CSV", (dialog, which) -> shareCsv(uri)).show();
+            } else {
+                new AlertDialog.Builder(this).setTitle("Couldn’t write the CSV")
+                        .setMessage("Try exporting to a different folder.")
+                        .setPositiveButton("OK", null).show();
+            }
+        }));
+    }
+
+    private void shareCsv(Uri uri) {
+        Intent share = new Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        share.setClipData(ClipData.newRawUri("Bathroom Signal CSV", uri));
+        startActivity(Intent.createChooser(share, "Share Bathroom Signal CSV"));
+    }
+
+    private void confirmClearLog() {
+        new AlertDialog.Builder(this).setTitle("Clear recorded history?")
+                .setMessage("This deletes recorded detections and measurements from the app. Your current calibration and exported files stay available.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear", (dialog, which) -> trialLog.clear(success -> runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    render();
+                    if (!success) new AlertDialog.Builder(this).setTitle("Couldn’t clear history")
+                            .setPositiveButton("OK", null).show();
+                }))).show();
+    }
+
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -270,7 +341,14 @@ public final class MainActivity extends Activity {
                 : running && !snapshot.message().isEmpty() ? snapshot.message() + "\n" + quality(a, b)
                 : quality(a, b);
         set(message, status);
-        set(eventLog, running && !snapshot.history().isEmpty() ? snapshot.history() : "No detections in this trial yet.");
+        TrialLog.Snapshot saved = trialLog.snapshot();
+        set(eventLog, saved.detections().isEmpty() ? "No detections saved yet." : saved.detections());
+        set(calibrationLog, saved.calibrations().isEmpty() ? "No calibration history saved yet." : saved.calibrations());
+        logStatus.setVisibility(saved.writeFailed() ? View.VISIBLE : View.GONE);
+        set(logStatus, "Some readings couldn’t be saved. Check your phone’s available storage.");
+        set(export, exporting ? "Exporting…" : "Export CSV");
+        enabled(export, saved.hasData() && !exporting);
+        enabled(clearLog, saved.hasData() && !running && !exporting);
     }
 
     private String quality(Detector.Anchor a, Detector.Anchor b) {

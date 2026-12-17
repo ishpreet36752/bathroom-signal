@@ -8,7 +8,7 @@ public final class DetectorTrial {
     private static int checks;
 
     private static Detector.Fix fix(double latitude, float accuracy) {
-        return new Detector.Fix(latitude, 12, accuracy, 0);
+        return new Detector.Fix(latitude, 12, accuracy, 0, "gps");
     }
 
     private static Detector.Anchor anchor(String accessPoint, int low, int high, Detector.Fix fix) {

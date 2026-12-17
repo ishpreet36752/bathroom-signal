@@ -4,7 +4,7 @@ final class Detector {
     enum Zone { INSIDE, OUTSIDE, UNKNOWN }
 
     record Wifi(String accessPoint, int dbm) {}
-    record Fix(double latitude, double longitude, float accuracy, long timestampMillis) {}
+    record Fix(double latitude, double longitude, float accuracy, long timestampMillis, String provider) {}
     record Anchor(String accessPoint, int low, int high, Fix fix) {}
     record Reading(Wifi wifi, Fix fix) {}
     record Result(Zone zone, String source) {}
