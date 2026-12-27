@@ -6,6 +6,8 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.net.Uri;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -23,16 +25,16 @@ import java.util.function.Consumer;
 
 final class TrialLog extends SQLiteOpenHelper {
     enum Kind { MONITOR_STARTED, MONITOR_STOPPED, MONITOR_SAMPLE, DETECTION,
-        CALIBRATION_SAMPLE, CALIBRATION_SAVED, CALIBRATION_FAILED, LEGACY_CALIBRATION }
+        CALIBRATION_SAMPLE, CALIBRATION_SAVED, CALIBRATION_FAILED, LEGACY_CALIBRATION, LABEL_CHANGED }
 
     record Entry(Kind kind, long timeMillis, long elapsedMillis, String session, String capture,
                  Detector.Zone zone, Detector.Zone observation, String source, Detector.Reading reading,
-                 Detector.Fix gps, Detector.Anchor anchor) {}
+                 Detector.Fix gps, Detector.Anchor anchor, String userLabel) {}
     record Snapshot(String detections, String calibrations, boolean hasData, boolean writeFailed) {}
 
     private static final String TABLE = "entries";
     private static final String[] COLUMNS = {
-            "timestamp_utc", "session_id", "calibration_id", "event", "zone", "observation", "source",
+            "timestamp_utc", "session_id", "calibration_id", "event", "user_label", "zone", "observation", "source",
             "wifi_dbm", "wifi_low_dbm", "wifi_high_dbm", "wifi_frequency_mhz", "wifi_radio_id",
             "location_latitude", "location_longitude", "location_accuracy_m", "location_provider",
             "location_age_ms", "gps_latitude", "gps_longitude", "gps_accuracy_m", "gps_age_ms"
@@ -50,7 +52,7 @@ final class TrialLog extends SQLiteOpenHelper {
     }
 
     private TrialLog(Context context) {
-        super(context, "trial_log.db", null, 1);
+        super(context, "trial_log.db", null, 2);
         app = context;
         setWriteAheadLoggingEnabled(true);
         io.execute(() -> {
@@ -66,7 +68,7 @@ final class TrialLog extends SQLiteOpenHelper {
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE entries (id INTEGER PRIMARY KEY, timestamp_utc TEXT, session_id TEXT,"
-                + " calibration_id TEXT, event TEXT NOT NULL, zone TEXT, observation TEXT, source TEXT,"
+                + " calibration_id TEXT, event TEXT NOT NULL, user_label TEXT, zone TEXT, observation TEXT, source TEXT,"
                 + " wifi_dbm INTEGER, wifi_low_dbm INTEGER, wifi_high_dbm INTEGER, wifi_frequency_mhz INTEGER,"
                 + " wifi_radio_id TEXT, location_latitude REAL, location_longitude REAL, location_accuracy_m REAL,"
                 + " location_provider TEXT, location_age_ms INTEGER, gps_latitude REAL, gps_longitude REAL,"
@@ -80,22 +82,33 @@ final class TrialLog extends SQLiteOpenHelper {
         Detector.Anchor anchor = MonitorService.load(app, bathroom);
         if (anchor != null) {
             insert(db, new Entry(Kind.LEGACY_CALIBRATION, 0, 0, null, null,
-                    zone, null, null, null, null, anchor));
+                    zone, null, null, null, null, anchor, null));
         }
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        throw new IllegalStateException("Unsupported trial log upgrade");
+        if (oldVersion == 1 && newVersion == 2) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN user_label TEXT");
+        } else {
+            throw new IllegalStateException("Unsupported trial log upgrade");
+        }
     }
 
     void append(Entry entry) {
+        LiveFeed receiver = LiveFeed.current();
         io.execute(() -> {
             try {
                 SQLiteDatabase db = getWritableDatabase();
-                insert(db, entry);
+                ContentValues values = insert(db, entry);
+                if (receiver != null && receiver == LiveFeed.current()) {
+                    JSONObject row = new JSONObject();
+                    row.put("row_id", UUID.randomUUID().toString());
+                    for (String key : COLUMNS) row.put(key, values.get(key));
+                    receiver.enqueue(row.toString());
+                }
                 if (!snapshot.hasData() || snapshot.writeFailed() || entry.kind() == Kind.DETECTION
                         || entry.kind() == Kind.CALIBRATION_SAVED) refresh(db);
-            } catch (RuntimeException error) {
+            } catch (RuntimeException | JSONException error) {
                 markWriteFailure();
             }
         });
@@ -144,7 +157,7 @@ final class TrialLog extends SQLiteOpenHelper {
         snapshot = new Snapshot(state.detections(), state.calibrations(), state.hasData(), true);
     }
 
-    private void insert(SQLiteDatabase db, Entry entry) {
+    private ContentValues insert(SQLiteDatabase db, Entry entry) {
         ContentValues values = new ContentValues();
         if (entry.timeMillis() != 0) {
             values.put("timestamp_utc", Instant.ofEpochMilli(entry.timeMillis()).toString());
@@ -152,6 +165,7 @@ final class TrialLog extends SQLiteOpenHelper {
         values.put("session_id", entry.session());
         values.put("calibration_id", entry.capture());
         values.put("event", name(entry.kind()));
+        values.put("user_label", entry.userLabel());
         values.put("zone", name(entry.zone()));
         values.put("observation", name(entry.observation()));
         values.put("source", entry.source());
@@ -174,6 +188,7 @@ final class TrialLog extends SQLiteOpenHelper {
         }
         if (entry.gps() != null) putFix(values, "gps", entry.gps(), entry.elapsedMillis());
         db.insertOrThrow(TABLE, null, values);
+        return values;
     }
 
     private void putRadio(ContentValues values, String accessPoint) {

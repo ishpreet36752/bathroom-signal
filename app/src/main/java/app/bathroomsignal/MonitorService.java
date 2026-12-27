@@ -56,6 +56,7 @@ public final class MonitorService extends Service {
     private Detector.Zone zone = Detector.Zone.UNKNOWN;
     private String source = "Waiting for readings";
     private String message = "";
+    private String userLabel = "";
     private boolean alarmEnabled;
 
     private static final class Capture {
@@ -174,7 +175,15 @@ public final class MonitorService extends Service {
     private void log(TrialLog.Kind kind, String captureId, Detector.Zone confirmed, Detector.Zone observed,
                      String detail, Detector.Reading reading, Detector.Fix gps, Detector.Anchor anchor) {
         trialLog.append(new TrialLog.Entry(kind, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
-                sessionId, captureId, confirmed, observed, detail, reading, gps, anchor));
+                sessionId, captureId, confirmed, observed, detail, reading, gps, anchor, userLabel));
+    }
+
+    String userLabel() { return userLabel; }
+
+    void setUserLabel(String label) {
+        if (capture != null || userLabel.equals(label)) return;
+        userLabel = label;
+        log(TrialLog.Kind.LABEL_CHANGED, null, zone, null, null, null, null, null);
     }
 
     void startCapture(boolean bathroom) {
@@ -183,6 +192,7 @@ public final class MonitorService extends Service {
             message = "Connect to your home Wi-Fi and wait for a signal reading.";
             return;
         }
+        setUserLabel("");
         capture = new Capture(bathroom);
         capture.accessPoint = latest.wifi().accessPoint();
         message = "";

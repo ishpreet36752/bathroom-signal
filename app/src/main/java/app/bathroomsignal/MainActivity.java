@@ -23,11 +23,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.time.LocalDate;
+import java.security.GeneralSecurityException;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
@@ -45,6 +47,11 @@ public final class MainActivity extends Activity {
     private LinearLayout hero, savedData;
     private TrialLog trialLog;
     private boolean exporting;
+    private Button connect;
+    private TextView feedStatus, labelStatus;
+    private LinearLayout labelPanel;
+    private final String[] labels = {"Bathroom", "Hallway", "Other room", "Moving"};
+    private final Button[] labelButtons = new Button[labels.length];
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -90,6 +97,37 @@ public final class MainActivity extends Activity {
             else stopService(new Intent(this, MonitorService.class));
         });
         add(content, start, 12);
+        connect = button("Connect to PC", false);
+        connect.setOnClickListener(view -> {
+            if (LiveFeed.current() == null) enterPairingLink();
+            else LiveFeed.disconnect();
+            render();
+        });
+        add(content, connect, 8);
+        feedStatus = label("", 14, MUTED, false);
+        add(content, feedStatus, 6);
+        labelPanel = column(0);
+        add(content, labelPanel, 12);
+        labelStatus = label("", 17, INK, true);
+        add(labelPanel, labelStatus, 0);
+        for (int i = 0; i < labels.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            add(labelPanel, row, 8);
+            for (int j = i; j < i + 2; j++) {
+                String value = labels[j];
+                Button choice = button(value, false);
+                labelButtons[j] = choice;
+                choice.setOnClickListener(view -> {
+                    MonitorService service = MonitorService.active;
+                    if (service != null) service.setUserLabel(value.equals(service.userLabel()) ? "" : value);
+                    render();
+                });
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+                if (j > i) params.leftMargin = dp(8);
+                row.addView(choice, params);
+            }
+        }
+        add(labelPanel, label("Tap where you actually are. Tap the same label again to clear it.", 14, MUTED, false), 8);
         Button savedDataButton = button("Saved data & export", false);
         savedDataButton.setOnClickListener(view -> scroll.smoothScrollTo(0, savedData.getTop()));
         add(content, savedDataButton, 8);
@@ -150,6 +188,50 @@ public final class MainActivity extends Activity {
                 }).show());
         add(content, reset, 22);
         render();
+        if (savedInstanceState == null) handleLink(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleLink(intent);
+    }
+
+    private void handleLink(Intent intent) {
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getDataString() != null) {
+            confirmPairing(intent.getDataString());
+        }
+    }
+
+    private void enterPairingLink() {
+        EditText field = new EditText(this);
+        field.setHint("bathroomsignal://pair/…");
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this).setTitle("Connect to PC")
+                .setMessage("Paste the pairing link from the PC dashboard, or scan its QR code with your camera.")
+                .setView(field).setNegativeButton("Cancel", null)
+                .setPositiveButton("Continue", (dialog, which) -> confirmPairing(field.getText().toString())).show();
+    }
+
+    private void confirmPairing(String link) {
+        String address = LiveFeed.addressOf(link);
+        if (address == null) {
+            new AlertDialog.Builder(this).setTitle("Check the pairing link")
+                    .setMessage("Copy the full link from the current PC dashboard.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Send live readings to " + address + "?")
+                .setMessage("New readings, including precise coordinates when available, your labels and app detections will be saved on this PC. Disconnect to stop sending.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Connect", (dialog, which) -> {
+                    try {
+                        LiveFeed.connect(link);
+                    } catch (GeneralSecurityException error) {
+                        new AlertDialog.Builder(this).setTitle("Connection failed")
+                                .setPositiveButton("OK", null).show();
+                    }
+                    render();
+                }).show();
     }
 
     private void requestStart() {
@@ -329,6 +411,22 @@ public final class MainActivity extends Activity {
                 + (fix == null ? "    ·    Location —" : "    ·    Location ±" + Math.round(fix.accuracy()) + " m") : "");
         signal.setVisibility(running ? View.VISIBLE : View.GONE);
         set(start, running ? "Stop monitoring" : "Start silent trial");
+        LiveFeed feed = LiveFeed.current();
+        set(connect, feed == null ? "Connect to PC" : "Disconnect PC");
+        set(feedStatus, feed == null ? "Readings stay on this phone." : feed.status());
+        labelPanel.setVisibility(running && !isSampling ? View.VISIBLE : View.GONE);
+        String selected = running ? MonitorService.active.userLabel() : "";
+        set(labelStatus, selected.isEmpty() ? "Label your location" : "Your label · " + selected);
+        for (int i = 0; i < labels.length; i++) {
+            Button choice = labelButtons[i];
+            boolean active = labels[i].equals(selected);
+            if (active != choice.isSelected()) {
+                choice.setSelected(active);
+                choice.setTextColor(active ? Color.WHITE : INK);
+                choice.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3558826b),
+                        shape(active ? GREEN : LIGHT, 14), null));
+            }
+        }
         set(outside, describe(b));
         set(inside, describe(a));
         boolean canSample = running && !isSampling && !armed;
