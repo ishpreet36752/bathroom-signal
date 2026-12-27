@@ -85,6 +85,17 @@ public final class DetectorTrial {
         check(walk.observe(profiles.forRadio(two).classify(exit).zone()) == OUTSIDE, "cross-band exit");
         profiles.clear();
         check(!profiles.hasReadyPair() && !profiles.hasSamples(), "reset clears every band");
+        TrialCalibration training = new TrialCalibration();
+        for (int signal : new int[]{-80, -78, -76, -40}) training.add(five, true, signal);
+        for (int signal : new int[]{-60, -58, -56, -54}) training.add(five, false, signal);
+        for (int signal : new int[]{-64, -62, -60}) training.add(two, true, signal);
+        training.add(two, false, -45);
+        training.add(two, false, -47);
+        check(training.learn().size() == 1, "a partial second radio cannot borrow the first hallway");
+        training.add(two, false, -48);
+        check(training.learn().size() == 2, "two independent learned pairs");
+        check(training.learn().get(five).inside().high() == -76, "isolated outlier trimmed");
+        check(training.learn().get(two).outside().low() == -48, "small samples retain the full range");
         System.out.println("Passed " + checks + " detector checks.");
     }
 

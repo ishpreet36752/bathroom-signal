@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.time.Instant;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -65,6 +66,34 @@ final class TrialLog extends SQLiteOpenHelper {
     }
 
     Snapshot snapshot() { return snapshot; }
+
+    void learnDoorway(Consumer<Map<String, Calibrations.Pair>> result) {
+        io.execute(() -> {
+            Map<String, Calibrations.Pair> learned;
+            try {
+                Map<String, String> radioNames = new HashMap<>();
+                app.getSharedPreferences("trial_radio_ids", Context.MODE_PRIVATE).getAll()
+                        .forEach((key, value) -> radioNames.put(value.toString(), key));
+                TrialCalibration samples = new TrialCalibration();
+                String query = "SELECT wifi_radio_id, wifi_dbm, user_label, zone FROM entries "
+                        + "WHERE wifi_dbm IS NOT NULL AND ((event IN ('monitor_sample','detection') "
+                        + "AND user_label IN ('Hallway','Bathroom')) OR (event = 'calibration_sample' "
+                        + "AND calibration_id IN (SELECT calibration_id FROM entries WHERE event = 'calibration_saved')))";
+                try (Cursor rows = getReadableDatabase().rawQuery(query, null)) {
+                    while (rows.moveToNext()) {
+                        String label = rows.getString(2);
+                        boolean bathroom = "Bathroom".equals(label)
+                                || (label == null || label.isEmpty()) && "inside".equals(rows.getString(3));
+                        samples.add(radioNames.get(rows.getString(0)), bathroom, rows.getInt(1));
+                    }
+                }
+                learned = samples.learn();
+            } catch (RuntimeException error) {
+                learned = null;
+            }
+            result.accept(learned);
+        });
+    }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE entries (id INTEGER PRIMARY KEY, timestamp_utc TEXT, session_id TEXT,"

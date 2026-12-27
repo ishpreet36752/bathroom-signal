@@ -336,6 +336,44 @@ public final class MonitorService extends Service {
     }
 
     private static void persist(Context context, boolean bathroom, Detector.Anchor anchor) {
+        SharedPreferences.Editor edit = editCalibrations(context);
+        saveAnchor(edit, bathroom, anchor);
+        edit.apply();
+    }
+
+    private static SharedPreferences.Editor editCalibrations(Context context) {
+        SharedPreferences preferences = store(context);
+        SharedPreferences.Editor edit = preferences.edit();
+        for (String side : new String[]{"inside", "outside"}) {
+            String raw = preferences.getString(side, null);
+            Detector.Anchor previous = decode(raw);
+            if (previous != null) edit.putString(side + "/" + previous.accessPoint(), raw);
+        }
+        return edit;
+    }
+
+    static int useSavedTrials(Context context, Map<String, Calibrations.Pair> learned) {
+        Calibrations current = loadCalibrations(context);
+        SharedPreferences.Editor edit = editCalibrations(context);
+        int added = 0;
+        for (Map.Entry<String, Calibrations.Pair> item : learned.entrySet()) {
+            Calibrations.Pair old = current.forRadio(item.getKey());
+            if (old.ready()) continue;
+            Calibrations.Pair pair = item.getValue();
+            saveAnchor(edit, true, withFix(pair.inside(), old.inside()));
+            saveAnchor(edit, false, withFix(pair.outside(), old.outside()));
+            added++;
+        }
+        if (added > 0) edit.apply();
+        return added;
+    }
+
+    private static Detector.Anchor withFix(Detector.Anchor learned, Detector.Anchor previous) {
+        return new Detector.Anchor(learned.accessPoint(), learned.low(), learned.high(),
+                previous == null ? null : previous.fix());
+    }
+
+    private static void saveAnchor(SharedPreferences.Editor edit, boolean bathroom, Detector.Anchor anchor) {
         JSONArray value = new JSONArray().put(anchor.accessPoint()).put(anchor.low()).put(anchor.high());
         if (anchor.fix() != null) {
             Detector.Fix fix = anchor.fix();
@@ -344,14 +382,8 @@ public final class MonitorService extends Service {
                     .put(anchor.low()).put(anchor.high()); }
         }
         String side = bathroom ? "inside" : "outside";
-        SharedPreferences preferences = store(context);
-        SharedPreferences.Editor edit = preferences.edit();
-        Detector.Anchor previous = load(context, bathroom);
-        if (previous != null) {
-            edit.putString(side + "/" + previous.accessPoint(), preferences.getString(side, null));
-        }
         edit.putString(side, value.toString())
-                .putString(side + "/" + anchor.accessPoint(), value.toString()).apply();
+                .putString(side + "/" + anchor.accessPoint(), value.toString());
     }
 
     static Detector.Anchor load(Context context, boolean bathroom) {

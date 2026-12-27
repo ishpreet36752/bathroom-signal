@@ -4,7 +4,9 @@ Bathroom Signal is an Android prototype for leaving your phone outside the bathr
 
 ## Install and try it
 
-Download `Bathroom-Signal.apk` from the [GitHub release](https://github.com/ishpreet36752/bathroom-signal/releases/tag/v0.4.0). The app requires Android 10 or later.
+Download `Bathroom-Signal.apk` from the [GitHub release](https://github.com/ishpreet36752/bathroom-signal/releases/tag/v0.5.0). The app requires Android 10 or later.
+
+If you have labeled trials, install the update over the previous version. With monitoring stopped, open **Doorway setup → Use saved trials**. The app learns missing profiles on the phone from completed calibrations and readings labeled Bathroom or Hallway. Each radio needs at least three readings on each side and a clear signal gap. Existing usable profiles are kept. Use a new silent walk to verify both directions before arming.
 
 1. Connect to your home Wi-Fi. Open the app and choose **Start silent trial**. Allow precise location.
 2. In **Doorway setup**, save an 18-second sample in the hallway and another in the bathroom. Hold the phone as you normally would. Repeat for each Wi-Fi band the phone uses. Each access point and frequency keeps its own pair.
@@ -44,7 +46,7 @@ Open the repository in Android Studio with Android SDK 35 installed. Use JDK 17 
 The detector and CSV checks run with the JDK alone. From the repository root:
 
 ```sh
-javac -d build/detector-checks app/src/main/java/app/bathroomsignal/Detector.java app/src/main/java/app/bathroomsignal/Calibrations.java app/src/main/java/app/bathroomsignal/Csv.java tests/DetectorTrial.java tests/CsvTrial.java
+javac -d build/detector-checks app/src/main/java/app/bathroomsignal/Detector.java app/src/main/java/app/bathroomsignal/Calibrations.java app/src/main/java/app/bathroomsignal/TrialCalibration.java app/src/main/java/app/bathroomsignal/Csv.java tests/DetectorTrial.java tests/CsvTrial.java
 java -cp build/detector-checks app.bathroomsignal.DetectorTrial
 java -cp build/detector-checks app.bathroomsignal.CsvTrial
 ```

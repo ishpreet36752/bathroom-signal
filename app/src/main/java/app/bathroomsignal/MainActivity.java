@@ -48,6 +48,9 @@ public final class MainActivity extends Activity {
     private TrialLog trialLog;
     private boolean exporting;
     private boolean armOnStart;
+    private boolean learning;
+    private Button learn;
+    private String learningStatus = "";
     private Calibrations savedCalibrations;
     private LinearLayout setup, tools;
     private Button setupButton, toolsButton;
@@ -120,6 +123,10 @@ public final class MainActivity extends Activity {
             setupButton.setText(open ? "Hide doorway setup" : "Doorway setup");
         });
         add(setup, label("Calibrate the doorway", 24, INK, true), 14);
+        learn = button("Use saved trials", false);
+        learn.setOnClickListener(view -> learnFromTrials());
+        add(setup, learn, 8);
+        add(setup, label("Use your hallway and bathroom labels to fill missing Wi-Fi bands. Stop monitoring first.", 14, MUTED, false), 6);
         add(setup, label("Stand just outside for the hallway sample, then inside for the bathroom sample. Each takes 18 seconds. Repeat for each Wi-Fi band your phone uses.", 15, MUTED, false), 7);
         LinearLayout card = column(16);
         card.setBackground(shape(Color.WHITE, 19));
@@ -323,6 +330,30 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void learnFromTrials() {
+        if (learning || MonitorService.active != null) return;
+        learning = true;
+        render();
+        trialLog.learnDoorway(profiles -> runOnUiThread(() -> {
+            learning = false;
+            if (isDestroyed() || isFinishing()) return;
+            if (profiles == null) {
+                learningStatus = "Couldn’t read saved trials. Try again.";
+            } else if (MonitorService.active != null) {
+                learningStatus = "Stop monitoring and try again.";
+            } else if (profiles.isEmpty()) {
+                learningStatus = "No clear pair yet. Sample both sides on the same band.";
+            } else {
+                int added = MonitorService.useSavedTrials(this, profiles);
+                savedCalibrations = MonitorService.loadCalibrations(this);
+                learningStatus = added == 0 ? "Your matching bands are already set up."
+                        : "Saved " + added + (added == 1 ? " new profile. " : " new profiles. ")
+                                + "Test a silent walk before arming.";
+            }
+            render();
+        }));
+    }
+
     private void sample(boolean bathroom) {
         MonitorService service = MonitorService.active;
         if (service != null) service.startCapture(bathroom);
@@ -447,6 +478,9 @@ public final class MainActivity extends Activity {
                 + (fix == null ? "    ·    Location —" : "    ·    Location ±" + Math.round(fix.accuracy()) + " m") : "");
         signal.setVisibility(running ? View.VISIBLE : View.GONE);
         set(start, running ? "Stop monitoring" : "Start silent trial");
+        enabled(start, !learning);
+        enabled(learn, !running && !learning && trialLog.snapshot().hasData());
+        set(learn, learning ? "Reading saved trials…" : "Use saved trials");
         set(bands, savedCalibrations.summary());
         bands.setVisibility(savedCalibrations.hasSamples() ? View.VISIBLE : View.GONE);
         LiveFeed feed = LiveFeed.current();
@@ -471,10 +505,10 @@ public final class MainActivity extends Activity {
         enabled(hallwayButton, canSample);
         enabled(bathroomButton, canSample);
         enabled(reset, canSample && savedCalibrations.hasSamples());
-        enabled(alarmButton, !isSampling && (ready || armed));
+        enabled(alarmButton, !learning && !isSampling && (ready || armed));
         alarmButton.setVisibility(ready || armed ? View.VISIBLE : View.GONE);
         set(alarmButton, armed ? "Turn alarm off" : "Arm alarm");
-        String status = !running ? "Start a silent trial to view or update the current Wi-Fi samples."
+        String status = !running ? (learningStatus.isEmpty() ? "Start a silent trial to view or update the current Wi-Fi samples." : learningStatus)
                 : running && !snapshot.message().isEmpty() ? snapshot.message() + "\n" + quality(a, b)
                 : quality(a, b);
         set(message, status);
@@ -485,7 +519,7 @@ public final class MainActivity extends Activity {
         set(logStatus, "Some readings couldn’t be saved. Check your phone’s available storage.");
         set(export, exporting ? "Exporting…" : "Export CSV");
         enabled(export, saved.hasData() && !exporting);
-        enabled(clearLog, saved.hasData() && !running && !exporting);
+        enabled(clearLog, saved.hasData() && !running && !exporting && !learning);
     }
 
     private String quality(Detector.Anchor a, Detector.Anchor b) {
