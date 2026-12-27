@@ -50,8 +50,8 @@ public final class MonitorService extends Service {
     private String sessionId;
     private Capture capture;
     private Detector detector = new Detector();
-    private Detector.Anchor inside;
-    private Detector.Anchor outside;
+    private Calibrations calibrations;
+    private String lastRadio;
     private Detector.Reading latest = new Detector.Reading(null, null);
     private Detector.Zone zone = Detector.Zone.UNKNOWN;
     private String source = "Waiting for readings";
@@ -92,8 +92,9 @@ public final class MonitorService extends Service {
                 stopSelf();
                 return START_NOT_STICKY;
             }
-            inside = load(app, true);
-            outside = load(app, false);
+            calibrations = loadCalibrations(app);
+            alarmEnabled = intent != null && intent.getBooleanExtra("arm", false)
+                    && calibrations.hasReadyPair();
             for (String provider : locationManager.getProviders(true)) {
                 if (LocationManager.GPS_PROVIDER.equals(provider) || LocationManager.NETWORK_PROVIDER.equals(provider)
                         || "fused".equals(provider)) {
@@ -120,12 +121,18 @@ public final class MonitorService extends Service {
             long now = SystemClock.elapsedRealtime();
             Detector.Fix gps = freshFix(locations.get(LocationManager.GPS_PROVIDER), now);
             latest = new Detector.Reading(readWifi(), readLocation(now));
+            if (latest.wifi() != null) lastRadio = latest.wifi().accessPoint();
             if (capture != null) {
                 log(TrialLog.Kind.CALIBRATION_SAMPLE, capture.id, captureZone(), null, null, latest, gps, null);
                 recordCapture();
             } else {
-                Detector.Result result = Detector.classify(latest, inside, outside);
+                Calibrations.Pair pair = calibrations.forRadio(lastRadio);
+                Detector.Result result = pair.classify(latest);
                 source = result.source();
+                if (lastRadio != null && (pair.inside() == null || pair.outside() == null)) {
+                    source = "Set up " + Calibrations.band(lastRadio) + " to detect this doorway";
+                    if (zone != Detector.Zone.UNKNOWN) source += " · Showing the last confirmed state";
+                }
                 Detector.Zone next = detector.observe(result.zone());
                 TrialLog.Kind event = next == zone ? TrialLog.Kind.MONITOR_SAMPLE : TrialLog.Kind.DETECTION;
                 if (next != zone) {
@@ -223,8 +230,7 @@ public final class MonitorService extends Service {
                     capture.high, capture.bestFix);
             persist(app, capture.bathroom, anchor);
             log(TrialLog.Kind.CALIBRATION_SAVED, capture.id, captureZone(), null, null, null, null, anchor);
-            if (capture.bathroom) inside = anchor;
-            else outside = anchor;
+            calibrations.save(capture.bathroom, anchor);
             zone = Detector.Zone.UNKNOWN;
             detector = new Detector();
             message = capture.bathroom ? "Bathroom sample saved." : "Hallway sample saved.";
@@ -236,20 +242,19 @@ public final class MonitorService extends Service {
         capture = null;
     }
 
-    record View(Detector.Reading reading, Detector.Anchor inside, Detector.Anchor outside,
+    record View(Detector.Reading reading, Calibrations calibrations, Calibrations.Pair pair,
                 Detector.Zone zone, String source, String message,
                 int captureSeconds, boolean alarmEnabled, boolean alarming) {}
 
     View view() {
         int seconds = capture == null ? -1 : (int) Math.max(0,
                 (CAPTURE_MILLIS - (SystemClock.elapsedRealtime() - capture.start) + 999) / 1_000);
-        return new View(latest, inside, outside, zone, source, message,
+        return new View(latest, calibrations, calibrations.forRadio(lastRadio), zone, source, message,
                 seconds, alarmEnabled, player != null);
     }
 
     void enableAlarm(boolean enabled) {
-        if (enabled && (capture != null || !(Detector.useWifi(inside, outside)
-                || Detector.useLocation(inside, outside)))) return;
+        if (enabled && (capture != null || !calibrations.forRadio(lastRadio).ready())) return;
         alarmEnabled = enabled;
         message = enabled ? "Sound armed. Android’s alarm volume controls playback." : "Silent trial is on.";
         updateAlarm();
@@ -258,8 +263,7 @@ public final class MonitorService extends Service {
     void clearCalibration() {
         if (capture != null || alarmEnabled) return;
         store(app).edit().clear().apply();
-        inside = null;
-        outside = null;
+        calibrations.clear();
         zone = Detector.Zone.UNKNOWN;
         detector = new Detector();
         message = "Calibration cleared.";
@@ -339,11 +343,32 @@ public final class MonitorService extends Service {
             catch (JSONException invalidFix) { value = new JSONArray().put(anchor.accessPoint())
                     .put(anchor.low()).put(anchor.high()); }
         }
-        store(context).edit().putString(bathroom ? "inside" : "outside", value.toString()).apply();
+        String side = bathroom ? "inside" : "outside";
+        SharedPreferences preferences = store(context);
+        SharedPreferences.Editor edit = preferences.edit();
+        Detector.Anchor previous = load(context, bathroom);
+        if (previous != null) {
+            edit.putString(side + "/" + previous.accessPoint(), preferences.getString(side, null));
+        }
+        edit.putString(side, value.toString())
+                .putString(side + "/" + anchor.accessPoint(), value.toString()).apply();
     }
 
     static Detector.Anchor load(Context context, boolean bathroom) {
-        String saved = store(context).getString(bathroom ? "inside" : "outside", null);
+        return decode(store(context).getString(bathroom ? "inside" : "outside", null));
+    }
+
+    static Calibrations loadCalibrations(Context context) {
+        Calibrations result = new Calibrations();
+        for (Map.Entry<String, ?> entry : store(context).getAll().entrySet()) {
+            if (!(entry.getValue() instanceof String saved)) continue;
+            Detector.Anchor anchor = decode(saved);
+            if (anchor != null) result.save(entry.getKey().startsWith("inside"), anchor);
+        }
+        return result;
+    }
+
+    private static Detector.Anchor decode(String saved) {
         if (saved == null) return null;
         try {
             JSONArray values = new JSONArray(saved);

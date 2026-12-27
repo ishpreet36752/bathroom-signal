@@ -4,12 +4,12 @@ Bathroom Signal is an Android prototype for leaving your phone outside the bathr
 
 ## Install and try it
 
-Download `Bathroom-Signal.apk` from the [GitHub release](https://github.com/ishpreet36752/bathroom-signal/releases/tag/v0.3.0). The app requires Android 10 or later.
+Download `Bathroom-Signal.apk` from the [GitHub release](https://github.com/ishpreet36752/bathroom-signal/releases/tag/v0.4.0). The app requires Android 10 or later.
 
 1. Connect to your home Wi-Fi. Open the app and choose **Start silent trial**. Allow precise location.
-2. Save an 18-second sample in the hallway and another in the bathroom. Hold the phone as you normally would.
+2. In **Doorway setup**, save an 18-second sample in the hallway and another in the bathroom. Hold the phone as you normally would. Repeat for each Wi-Fi band the phone uses. Each access point and frequency keeps its own pair.
 3. Walk through the doorway in each direction several times, including with the phone locked. Check **Recent detections** after each pass.
-4. If detections match your movements, choose **Enable loud alarm**. The sound loops after a confirmed entry and stops on a confirmed exit. The app and the monitoring notification both give you a way to stop the trial.
+4. If detections match your movements, choose **Arm alarm**. The sound loops after a confirmed entry and stops on a confirmed exit. Use **Stop monitoring** in the app or notification if the phone switches to a radio you haven’t calibrated.
 
 Doorway accuracy depends on your phone, Wi-Fi and layout. Adjacent areas can have overlapping readings. Switching to a different access point or band can also interrupt Wi-Fi detection. Android’s alarm volume controls the sound.
 
@@ -29,7 +29,7 @@ In the CSV, `user_label` is your independent location label. `zone` is the app�
 
 ## Saved data and CSV
 
-Tap **Saved data & export** near the top of the app. Recent detections and calibrations stay visible after monitoring stops. Installing the update over v0.1.0 brings forward your last saved hallway and bathroom calibrations. Older detections from v0.1.0 were kept in memory for a running session.
+Tap **Testing & saved data** to see the live feed, labels, recent detections and calibrations. History stays visible after monitoring stops. Installing the update over v0.3.0 retains its last saved hallway and bathroom samples. Complete any missing samples shown in the app.
 
 **Export CSV** saves the recorded history to a folder you choose. The file includes samples taken about every two seconds during monitoring, calibration samples and summaries, and confirmed detections. Rows include the Wi-Fi signal strength, band frequency, and an anonymous radio label. Location columns include the chosen Android fix and a separate GPS fix when available, with their coordinates, accuracy and age. Missing readings are blank. Times in the CSV are UTC.
 
@@ -44,7 +44,7 @@ Open the repository in Android Studio with Android SDK 35 installed. Use JDK 17 
 The detector and CSV checks run with the JDK alone. From the repository root:
 
 ```sh
-javac -d build/detector-checks app/src/main/java/app/bathroomsignal/Detector.java app/src/main/java/app/bathroomsignal/Csv.java tests/DetectorTrial.java tests/CsvTrial.java
+javac -d build/detector-checks app/src/main/java/app/bathroomsignal/Detector.java app/src/main/java/app/bathroomsignal/Calibrations.java app/src/main/java/app/bathroomsignal/Csv.java tests/DetectorTrial.java tests/CsvTrial.java
 java -cp build/detector-checks app.bathroomsignal.DetectorTrial
 java -cp build/detector-checks app.bathroomsignal.CsvTrial
 ```

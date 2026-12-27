@@ -64,6 +64,27 @@ public final class DetectorTrial {
         check(detector.observe(OUTSIDE) == INSIDE, "first possible exit");
         check(detector.observe(OUTSIDE) == INSIDE, "second possible exit");
         check(detector.observe(OUTSIDE) == OUTSIDE, "third reading confirms exit");
+        Calibrations profiles = new Calibrations();
+        String five = "radio-a/5200", two = "radio-b/2462";
+        profiles.save(false, anchor(five, -64, -58, null));
+        profiles.save(true, anchor(five, -73, -68, null));
+        profiles.save(true, anchor(two, -59, -53, null));
+        check(profiles.forRadio(five).ready(), "second band retains first complete pair");
+        check(!profiles.forRadio(two).ready(), "partial calibration stays separate");
+        check(!profiles.forRadio("radio-c/5200").ready(), "unrelated network is separate");
+        profiles.save(false, anchor(two, -47, -44, null));
+        check(profiles.forRadio(two).ready(), "second band can be calibrated");
+        Detector walk = new Detector();
+        Detector.Reading entry = new Detector.Reading(new Detector.Wifi(five, -72), null);
+        Detector.Reading exit = new Detector.Reading(new Detector.Wifi(two, -47), null);
+        for (int i = 0; i < 3; i++) walk.observe(profiles.forRadio(five).classify(entry).zone());
+        check(walk.observe(UNKNOWN) == INSIDE, "entry remains latched across switch");
+        for (int i = 0; i < 2; i++) {
+            check(walk.observe(profiles.forRadio(two).classify(exit).zone()) == INSIDE, "pending exit");
+        }
+        check(walk.observe(profiles.forRadio(two).classify(exit).zone()) == OUTSIDE, "cross-band exit");
+        profiles.clear();
+        check(!profiles.hasReadyPair() && !profiles.hasSamples(), "reset clears every band");
         System.out.println("Passed " + checks + " detector checks.");
     }
 

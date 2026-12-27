@@ -47,6 +47,11 @@ public final class MainActivity extends Activity {
     private LinearLayout hero, savedData;
     private TrialLog trialLog;
     private boolean exporting;
+    private boolean armOnStart;
+    private Calibrations savedCalibrations;
+    private LinearLayout setup, tools;
+    private Button setupButton, toolsButton;
+    private TextView bands;
     private Button connect;
     private TextView feedStatus, labelStatus;
     private LinearLayout labelPanel;
@@ -73,10 +78,10 @@ public final class MainActivity extends Activity {
             });
         }
 
-        TextView title = label("Bathroom\nSignal", 43, INK, true);
+        TextView title = label("Bathroom Signal", 36, INK, true);
         title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         add(content, title, 0);
-        add(content, label("Test whether your phone can recognize the bathroom doorway.", 16, MUTED, false), 10);
+        add(content, label("Leave your phone outside. The alarm sounds inside and stops when you leave.", 16, MUTED, false), 10);
 
         hero = column(18);
         hero.setBackground(shape(INK, 23));
@@ -93,21 +98,71 @@ public final class MainActivity extends Activity {
         add(hero, signal, 12);
         start = button("Start silent trial", true);
         start.setOnClickListener(view -> {
-            if (MonitorService.active == null) requestStart();
+            if (MonitorService.active == null) {
+                armOnStart = false;
+                requestStart();
+            }
             else stopService(new Intent(this, MonitorService.class));
         });
-        add(content, start, 12);
+        alarmButton = button("Arm alarm", true);
+        alarmButton.setOnClickListener(view -> toggleAlarm());
+        add(content, alarmButton, 12);
+        add(content, start, 8);
+        bands = label("", 15, MUTED, false);
+        add(content, bands, 12);
+        setupButton = button("Doorway setup", false);
+        add(content, setupButton, 12);
+        setup = column(0);
+        add(content, setup, 0);
+        setupButton.setOnClickListener(view -> {
+            boolean open = setup.getVisibility() != View.VISIBLE;
+            setup.setVisibility(open ? View.VISIBLE : View.GONE);
+            setupButton.setText(open ? "Hide doorway setup" : "Doorway setup");
+        });
+        add(setup, label("Calibrate the doorway", 24, INK, true), 14);
+        add(setup, label("Stand just outside for the hallway sample, then inside for the bathroom sample. Each takes 18 seconds. Repeat for each Wi-Fi band your phone uses.", 15, MUTED, false), 7);
+        LinearLayout card = column(16);
+        card.setBackground(shape(Color.WHITE, 19));
+        add(setup, card, 13);
+        add(card, label("Hallway", 18, INK, true), 0);
+        outside = label("", 14, MUTED, false);
+        add(card, outside, 4);
+        hallwayButton = button("Sample hallway", false);
+        hallwayButton.setOnClickListener(view -> sample(false));
+        add(card, hallwayButton, 8);
+        View divider = new View(this);
+        divider.setBackgroundColor(LIGHT);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
+        dividerParams.setMargins(0, dp(15), 0, dp(14));
+        card.addView(divider, dividerParams);
+        add(card, label("Bathroom", 18, INK, true), 0);
+        inside = label("", 14, MUTED, false);
+        add(card, inside, 4);
+        bathroomButton = button("Sample bathroom", false);
+        bathroomButton.setOnClickListener(view -> sample(true));
+        add(card, bathroomButton, 8);
+        message = label("", 15, MUTED, false);
+        add(setup, message, 14);
+        toolsButton = button("Testing & saved data", false);
+        add(content, toolsButton, 8);
+        tools = column(0);
+        add(content, tools, 0);
+        toolsButton.setOnClickListener(view -> {
+            boolean open = tools.getVisibility() != View.VISIBLE;
+            tools.setVisibility(open ? View.VISIBLE : View.GONE);
+            toolsButton.setText(open ? "Hide testing tools" : "Testing & saved data");
+        });
         connect = button("Connect to PC", false);
         connect.setOnClickListener(view -> {
             if (LiveFeed.current() == null) enterPairingLink();
             else LiveFeed.disconnect();
             render();
         });
-        add(content, connect, 8);
+        add(tools, connect, 8);
         feedStatus = label("", 14, MUTED, false);
-        add(content, feedStatus, 6);
+        add(tools, feedStatus, 6);
         labelPanel = column(0);
-        add(content, labelPanel, 12);
+        add(tools, labelPanel, 12);
         labelStatus = label("", 17, INK, true);
         add(labelPanel, labelStatus, 0);
         for (int i = 0; i < labels.length; i += 2) {
@@ -128,39 +183,8 @@ public final class MainActivity extends Activity {
             }
         }
         add(labelPanel, label("Tap where you actually are. Tap the same label again to clear it.", 14, MUTED, false), 8);
-        Button savedDataButton = button("Saved data & export", false);
-        savedDataButton.setOnClickListener(view -> scroll.smoothScrollTo(0, savedData.getTop()));
-        add(content, savedDataButton, 8);
-
-        add(content, label("Calibrate the doorway", 24, INK, true), 27);
-        add(content, label("Keep the phone in its usual position. Stay on one side while each 18-second sample runs.", 15, MUTED, false), 7);
-        LinearLayout card = column(16);
-        card.setBackground(shape(Color.WHITE, 19));
-        add(content, card, 13);
-        add(card, label("Hallway", 18, INK, true), 0);
-        outside = label("", 14, MUTED, false);
-        add(card, outside, 4);
-        hallwayButton = button("Sample hallway", false);
-        hallwayButton.setOnClickListener(view -> sample(false));
-        add(card, hallwayButton, 8);
-        View divider = new View(this);
-        divider.setBackgroundColor(LIGHT);
-        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
-        dividerParams.setMargins(0, dp(15), 0, dp(14));
-        card.addView(divider, dividerParams);
-        add(card, label("Bathroom", 18, INK, true), 0);
-        inside = label("", 14, MUTED, false);
-        add(card, inside, 4);
-        bathroomButton = button("Sample bathroom", false);
-        bathroomButton.setOnClickListener(view -> sample(true));
-        add(card, bathroomButton, 8);
-        message = label("", 15, MUTED, false);
-        add(content, message, 14);
-        alarmButton = button("Enable loud alarm", false);
-        alarmButton.setOnClickListener(view -> toggleAlarm());
-        add(content, alarmButton, 12);
         savedData = column(0);
-        add(content, savedData, 27);
+        add(tools, savedData, 27);
         add(savedData, label("Saved data", 24, INK, true), 0);
         export = button("Export CSV", true);
         export.setOnClickListener(view -> chooseCsvFile());
@@ -180,13 +204,20 @@ public final class MainActivity extends Activity {
         add(savedData, clearLog, 16);
         reset = button("Clear saved calibration", false);
         reset.setOnClickListener(view -> new AlertDialog.Builder(this)
-                .setTitle("Clear both samples?")
-                .setMessage("You’ll need to sample the hallway and bathroom again.")
+                .setTitle("Clear all doorway samples?")
+                .setMessage("You’ll need to sample the hallway and bathroom again on each Wi-Fi band.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Clear", (dialog, which) -> {
                     if (MonitorService.active != null) MonitorService.active.clearCalibration();
                 }).show());
-        add(content, reset, 22);
+        add(setup, reset, 22);
+        savedCalibrations = MonitorService.loadCalibrations(this);
+        boolean showTools = LiveFeed.current() != null;
+        tools.setVisibility(showTools ? View.VISIBLE : View.GONE);
+        if (showTools) toolsButton.setText("Hide testing tools");
+        boolean showSetup = !savedCalibrations.hasReadyPair() && !showTools;
+        setup.setVisibility(showSetup ? View.VISIBLE : View.GONE);
+        if (showSetup) setupButton.setText("Hide doorway setup");
         render();
         if (savedInstanceState == null) handleLink(getIntent());
     }
@@ -286,7 +317,7 @@ public final class MainActivity extends Activity {
         }
         try {
             MonitorService.startError = "";
-            startForegroundService(new Intent(this, MonitorService.class));
+            startForegroundService(new Intent(this, MonitorService.class).putExtra("arm", armOnStart));
         } catch (RuntimeException error) {
             MonitorService.startError = "Could not start monitoring. Try again from this screen.";
         }
@@ -300,17 +331,20 @@ public final class MainActivity extends Activity {
 
     private void toggleAlarm() {
         MonitorService service = MonitorService.active;
-        if (service == null) return;
-        if (service.view().alarmEnabled()) {
+        if (service != null && service.view().alarmEnabled()) {
             service.enableAlarm(false);
             render();
             return;
         }
         new AlertDialog.Builder(this).setTitle("Enable the loud alarm?")
-                .setMessage("Enable it after testing both directions in silent mode. A confirmed entry starts the sound, which loops until a confirmed exit or until you turn the alarm off.")
+                .setMessage("Test both directions in silent mode first. A confirmed entry starts the sound. It loops until a confirmed exit or until you turn the alarm off. If your phone switches to an uncalibrated band, use Stop monitoring to silence it.")
                 .setNegativeButton("Stay silent", null)
                 .setPositiveButton("Enable alarm", (dialog, which) -> {
                     if (MonitorService.active != null) MonitorService.active.enableAlarm(true);
+                    else {
+                        armOnStart = true;
+                        requestStart();
+                    }
                     render();
                 }).show();
     }
@@ -382,15 +416,16 @@ public final class MainActivity extends Activity {
     private void render() {
         MonitorService.View snapshot = MonitorService.active == null ? null : MonitorService.active.view();
         boolean running = snapshot != null;
-        Detector.Anchor a = running ? snapshot.inside() : MonitorService.load(this, true);
-        Detector.Anchor b = running ? snapshot.outside() : MonitorService.load(this, false);
-        boolean ready = Detector.useWifi(a, b) || Detector.useLocation(a, b);
+        if (running) savedCalibrations = snapshot.calibrations();
+        Detector.Anchor a = running ? snapshot.pair().inside() : MonitorService.load(this, true);
+        Detector.Anchor b = running ? snapshot.pair().outside() : MonitorService.load(this, false);
+        boolean ready = running ? snapshot.pair().ready() : savedCalibrations.hasReadyPair();
         boolean armed = running && snapshot.alarmEnabled();
         boolean sounding = running && snapshot.alarming();
         int seconds = running ? snapshot.captureSeconds() : -1;
         boolean isSampling = seconds >= 0;
         set(mode, armed ? "ALARM ARMED" : running ? "SILENT TRIAL" : "MONITOR OFF");
-        String headline = "Ready to test";
+        String headline = ready ? "Ready to arm" : "Set up your doorway";
         if (running) {
             headline = isSampling ? "Sampling · " + seconds + "s" : switch (snapshot.zone()) {
                 case INSIDE -> sounding ? "Alarm sounding" : "Inside bathroom";
@@ -404,13 +439,16 @@ public final class MainActivity extends Activity {
             hero.setBackground(shape(heroColor, 23));
             hero.setTag(heroColor);
         }
-        set(source, running ? snapshot.source() : "Connect to your home Wi-Fi to begin.");
+        set(source, running ? snapshot.source() : !MonitorService.startError.isEmpty() ? MonitorService.startError
+                : ready ? "Start the alarm or try a silent walk." : "Start a silent trial to save your samples.");
         Detector.Wifi wifi = running ? snapshot.reading().wifi() : null;
         Detector.Fix fix = running ? snapshot.reading().fix() : null;
-        set(signal, running ? (wifi == null ? "Wi-Fi —" : "Wi-Fi " + wifi.dbm() + " dBm")
+        set(signal, running ? (wifi == null ? "Wi-Fi —" : Calibrations.band(wifi.accessPoint()) + " · " + wifi.dbm() + " dBm")
                 + (fix == null ? "    ·    Location —" : "    ·    Location ±" + Math.round(fix.accuracy()) + " m") : "");
         signal.setVisibility(running ? View.VISIBLE : View.GONE);
         set(start, running ? "Stop monitoring" : "Start silent trial");
+        set(bands, savedCalibrations.summary());
+        bands.setVisibility(savedCalibrations.hasSamples() ? View.VISIBLE : View.GONE);
         LiveFeed feed = LiveFeed.current();
         set(connect, feed == null ? "Connect to PC" : "Disconnect PC");
         set(feedStatus, feed == null ? "Readings stay on this phone." : feed.status());
@@ -432,10 +470,11 @@ public final class MainActivity extends Activity {
         boolean canSample = running && !isSampling && !armed;
         enabled(hallwayButton, canSample);
         enabled(bathroomButton, canSample);
-        enabled(reset, canSample && (a != null || b != null));
-        enabled(alarmButton, running && !isSampling && (ready || armed));
-        set(alarmButton, armed ? "Turn alarm off" : "Enable loud alarm");
-        String status = !running && !MonitorService.startError.isEmpty() ? MonitorService.startError
+        enabled(reset, canSample && savedCalibrations.hasSamples());
+        enabled(alarmButton, !isSampling && (ready || armed));
+        alarmButton.setVisibility(ready || armed ? View.VISIBLE : View.GONE);
+        set(alarmButton, armed ? "Turn alarm off" : "Arm alarm");
+        String status = !running ? "Start a silent trial to view or update the current Wi-Fi samples."
                 : running && !snapshot.message().isEmpty() ? snapshot.message() + "\n" + quality(a, b)
                 : quality(a, b);
         set(message, status);
@@ -450,7 +489,9 @@ public final class MainActivity extends Activity {
     }
 
     private String quality(Detector.Anchor a, Detector.Anchor b) {
-        if (a == null || b == null) return "Save both samples, then try crossing the doorway in silent mode.";
+        if (a == null && b == null) return "Save both samples on the current Wi-Fi band.";
+        if (a == null) return "Sample the bathroom on this Wi-Fi band.";
+        if (b == null) return "Sample the hallway on this Wi-Fi band.";
         boolean wifi = Detector.useWifi(a, b), location = Detector.useLocation(a, b);
         if (wifi && location) return "Both signals separated during calibration. Walk in and out to verify.";
         if (wifi) return "Wi-Fi separated during calibration. Location is too broad for this doorway. Walk in and out to verify.";
